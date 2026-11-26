@@ -178,5 +178,10 @@ python3 monitor.py --try 'q @ cat'  # ad-hoc query: total + newest 10 (q may be 
   time sends it on wake the same day). Counts come from the `events` table;
   alerts suppressed by EXCLUDE_KEYWORDS/EXCLUDE_SELLERS are logged as
   `<KIND>_SKIP` so they don't count as pushes.
+- Fast poll logs two diagnostic events per new listing (shown by
+  `check_item.py`): `INDEXED` = window between the previous poll of the same
+  query (not yet searchable) and the poll that found it; `GONE` = window when
+  it dropped off that query's newest-first page (usually sold). Tracking is
+  in-memory (`Monitor.recent_new`, 24h), so a restart drops pending GONE checks.
 - No test suite; validated by a fake-client simulation driving
   `Monitor.baseline/fast_poll/sweep_step/stock_check`.

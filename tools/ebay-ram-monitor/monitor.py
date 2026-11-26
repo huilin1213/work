@@ -169,6 +169,9 @@ class Monitor:
         self.silent = False  # 建立基线期间不推送
         self.warned_truncated = False
         self.last_poll = [0.0] * len(cfg.queries)
+        # 快速轮询新发现的链接:item_id -> [搜索词序号, 最后一次还在第一页的时间, 发现时间]
+        # 用来记录它什么时候从搜索里消失(多半是被买走了),只在内存里跟踪 24 小时
+        self.recent_new: dict[str, list] = {}
         self.last_sweep_end = time.time()
         self.sweep: SweepState | None = None
         self.last_pages_per_sweep = int(store.get_meta("pages_per_sweep") or 0)
@@ -263,17 +266,56 @@ class Monitor:
         for i, (q, cat) in enumerate(self.cfg.queries):
             if now - self.last_poll[i] < self.interval(i):
                 continue
+            prev_poll = self.last_poll[i]
+            polled_at = time.time()
             self.last_poll[i] = now
             offset = 0
+            seen_ids: set[str] = set()
             for _ in range(FAST_MAX_PAGES):
                 body = self.client.search(q, cat, self.cfg.search_filters,
                                           limit=MAX_PAGE_SIZE, offset=offset)
                 items = body.get("itemSummaries") or []
-                new = sum(self.handle_summary(r, "fast", cat) for r in items)
+                new = 0
+                for r in items:
+                    seen_ids.add(r["itemId"])
+                    if self.handle_summary(r, "fast", cat):
+                        new += 1
+                        self.track_new(r["itemId"], i, prev_poll, polled_at)
                 # 这一页里有见过的链接 → 更早的都见过了,不用再翻
                 if new < len(items) or len(items) < MAX_PAGE_SIZE:
                     break
                 offset += MAX_PAGE_SIZE
+            self.check_gone(i, seen_ids, polled_at)
+
+    @staticmethod
+    def hms(ts: float) -> str:
+        return datetime.fromtimestamp(ts).strftime("%H:%M:%S")
+
+    def track_new(self, item_id: str, qi: int, prev_poll: float, polled_at: float) -> None:
+        """记下 eBay 收录时间的区间:上一次查询还搜不到,这一次搜到了。"""
+        if self.silent:
+            return
+        if prev_poll:
+            self.store.log_event(item_id, "INDEXED",
+                                 f"eBay 收录进搜索在 {self.hms(prev_poll)} ~ {self.hms(polled_at)} 之间"
+                                 f"({self.hms(prev_poll)} 查询时还搜不到)")
+        self.recent_new[item_id] = [qi, polled_at, polled_at]
+
+    def check_gone(self, qi: int, seen_ids: set[str], polled_at: float) -> None:
+        """新链接从「最新上架」第一页消失 = 多半已经卖完/下架,记下时间区间。"""
+        for item_id, (q_idx, last_present, found_at) in list(self.recent_new.items()):
+            if q_idx != qi:
+                continue
+            if item_id in seen_ids:
+                self.recent_new[item_id][1] = polled_at
+            else:
+                mins = (polled_at - found_at) / 60
+                self.store.log_event(item_id, "GONE",
+                                     f"{self.hms(last_present)} 还在,{self.hms(polled_at)} 已搜不到"
+                                     f"(多半被买走了;程序发现后 {mins:.1f} 分钟内)")
+                del self.recent_new[item_id]
+            if item_id in self.recent_new and polled_at - found_at > 86400:
+                del self.recent_new[item_id]
 
     # ---------- 任务 2:全量扫描(一次只翻一页,方便和快速轮询穿插) ----------
     def sweep_step(self) -> None:
