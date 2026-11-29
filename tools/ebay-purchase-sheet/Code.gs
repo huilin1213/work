@@ -66,10 +66,7 @@ function backfillTracking() {
 function fixMissingDates() {
   const sheet = getSheet_();
   Logger.log('Restored %s dates.', fillMissingDates_(sheet));
-  if (sheet.getLastRow() > 2) {
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length)
-      .sort({ column: COL['下单时间'], ascending: false });
-  }
+  sortByDate_(sheet);
 }
 
 /** Called by the daily trigger. */
@@ -140,10 +137,7 @@ function sync_(window) {
   applyTracking_(sheet, 'newer_than:30d');
   fillMissingDates_(sheet);
 
-  if (sheet.getLastRow() > 2) {
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length)
-      .sort({ column: COL['下单时间'], ascending: false });
-  }
+  sortByDate_(sheet);
   return newRows.length;
 }
 
@@ -172,6 +166,35 @@ function buildRow_(msg, parsed, item) {
     '',
     item.itemId,
   ];
+}
+
+/**
+ * Newest order first. A plain range sort throws while the user has a filter
+ * on the sheet, which used to abort every sync; so the filter is lifted,
+ * the rows sorted, and the filter put back over all rows with the same
+ * per-column criteria.
+ */
+function sortByDate_(sheet) {
+  if (sheet.getLastRow() < 3) return;
+  const filter = sheet.getFilter();
+  const criteria = [];
+  if (filter) {
+    const r = filter.getRange();
+    for (let c = r.getColumn(); c <= r.getLastColumn(); c++) {
+      const crit = filter.getColumnFilterCriteria(c);
+      if (crit) criteria.push([c, crit.copy().build()]);
+    }
+    filter.remove();
+  }
+  try {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length)
+      .sort({ column: COL['下单时间'], ascending: false });
+  } finally {
+    if (filter) {
+      const f = sheet.getRange(1, 1, sheet.getLastRow(), HEADERS.length).createFilter();
+      criteria.forEach(function (cc) { f.setColumnFilterCriteria(cc[0], cc[1]); });
+    }
+  }
 }
 
 /**
