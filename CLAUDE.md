@@ -21,6 +21,8 @@ python3 xero_auth.py                 # one-time OAuth2 PKCE browser login; write
 python3 list_tax_rates.py            # queries Xero /TaxRates for this org's real TaxType codes
 python3 main.py <pdf> [<pdf> ...]    # parse -> validate -> dedupe -> create Draft invoice(s)
 python3 watch_folder.py [dir]        # polls a folder every 10s and runs main.process_one() on new PDFs
+python3 redo_invoices.py --from YYYY-MM-DD --to YYYY-MM-DD --pdf-dir DIR [--skip INV-xxxx] [--confirm]
+                                     # re-issue existing DHL invoices in PDF currency; preview unless --confirm
 ```
 
 There is no test suite or linter configured. The way this codebase has been

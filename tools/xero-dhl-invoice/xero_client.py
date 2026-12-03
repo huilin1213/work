@@ -109,3 +109,44 @@ def create_invoice(payload: dict) -> dict:
         for w in warnings:
             print(f"    - {w.get('Message')}")
     return invoice
+
+
+def list_sales_invoices(date_from: str, date_to_exclusive: str) -> list[dict]:
+    """列出某个日期区间内的所有销售发票(ACCREC),自动翻页。日期格式 YYYY-MM-DD。
+
+    已经 DELETED / VOIDED 的不返回。
+    """
+    y1, m1, d1 = (int(x) for x in date_from.split("-"))
+    y2, m2, d2 = (int(x) for x in date_to_exclusive.split("-"))
+    where = (
+        f'Type=="ACCREC"&&Date>=DateTime({y1},{m1},{d1})&&Date<DateTime({y2},{m2},{d2})'
+        '&&Status!="DELETED"&&Status!="VOIDED"'
+    )
+    invoices: list[dict] = []
+    page = 1
+    while True:
+        resp = requests.get(
+            f"{API_BASE}/Invoices",
+            headers=_headers(),
+            params={"where": where, "page": page, "order": "Date"},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        batch = resp.json().get("Invoices", [])
+        invoices.extend(batch)
+        if len(batch) < 100:  # Xero 每页最多 100 张
+            return invoices
+        page += 1
+
+
+def set_invoice_status(invoice_id: str, status: str) -> dict:
+    """把发票改成 VOIDED(已批准的发票)或 DELETED(草稿/待审批的发票)。"""
+    resp = requests.post(
+        f"{API_BASE}/Invoices/{invoice_id}",
+        headers=_headers(),
+        json={"Invoices": [{"InvoiceID": invoice_id, "Status": status}]},
+        timeout=30,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Xero 拒绝把发票改成 {status} ({resp.status_code}): {resp.text}")
+    return resp.json()["Invoices"][0]
